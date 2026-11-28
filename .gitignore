@@ -22,3 +22,6 @@ __pycache__/
 
 # macOS metadata
 .DS_Store
+
+# Manuscript (symlink to Google Drive; kept private until publication)
+/paper
