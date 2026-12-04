@@ -41,10 +41,24 @@ COLS = ["label", "pos", "gene_id", "probe_none", "probe_acc", "probe_don",
 COMP = str.maketrans("ACGTN", "TGCAN")
 
 
-def read_fasta(path):
+def read_fasta(path, chrom=None):
+    """Read a single-chrom FASTA, or extract `chrom` from a multi-chrom FASTA."""
     opener = gzip.open if str(path).endswith(".gz") else open
+    chunks = []
+    taking = chrom is None
     with opener(path, "rt") as f:
-        return "".join(line.strip() for line in f if not line.startswith(">")).upper()
+        for line in f:
+            if line.startswith(">"):
+                if chrom is None:
+                    continue
+                if taking:
+                    break
+                name = line[1:].strip().split()[0]
+                if name == chrom:
+                    taking = True
+            elif taking:
+                chunks.append(line.strip())
+    return "".join(chunks).upper()
 
 
 def gene_strands(gtf_path):
@@ -72,6 +86,7 @@ def load_sites(scores_dir, chrom):
     t = pq.read_table(Path(scores_dir) / f"{chrom}.parquet", columns=COLS,
                       filters=[("label", "in", [LABEL_ACC, LABEL_DON])])
     df = t.to_pandas()
+    df = df.drop_duplicates(subset=["pos"], keep="first").reset_index(drop=True)
     for c in COLS[3:]:
         df[c] = df[c].astype(np.float32)
     df["chrom"] = chrom
@@ -161,7 +176,7 @@ def main():
     for chrom, path in fastas.items():
         print(f"loading {chrom}: sites from parquet, sequence from {path}")
         df = load_sites(args.scores, chrom)
-        genomes[chrom] = read_fasta(path)
+        genomes[chrom] = read_fasta(path, chrom=chrom)
         frames.append(df)
     df = pd.concat(frames, ignore_index=True)
     df["strand"] = df["gene_id"].str.split(".").str[0].map(strands)

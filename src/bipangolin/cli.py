@@ -19,8 +19,10 @@ def _routed_summary_track(result: BiPangolinResult, prob_routed, psi_routed):
     so the top-K reflects the strongest tissue at each position. Returns
     (acceptor (L,), donor (L,), metric_name)."""
     # Summarise routed P normally; fall back to routed PSI only in psi-only mode
-    # (prob is all-zero there). Guard against psi_routed being None.
-    if psi_routed is not None and prob_routed.abs().sum() == 0:
+    # (prob is all-zero or 0.05-filled there). Guard against psi_routed being None.
+    if psi_routed is not None and (
+        result.metadata.get("psi_only") or prob_routed.abs().sum() == 0
+    ):
         track, metric = psi_routed, "PSI"
     else:
         track, metric = prob_routed, "P"

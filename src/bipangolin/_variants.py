@@ -208,10 +208,15 @@ def score_variant(runner, fasta, chrom: str, pos: int, ref: str, alt: str,
     score.dp_dl = int(don_delta.argmin().item()) + lo - var_offset
 
     # --- Per-tissue Pangolin deltas ---
+    output_unscaled = ref_result.metadata.get("output_unscaled_values", False)
     for ti, tname in enumerate(ref_result.tissues):
+        ref_raw = ref_result.pangolin_prob[ti]
+        alt_raw = alt_result.pangolin_prob[ti]
+        if not output_unscaled:
+            ref_raw = torch.clamp((ref_raw - 0.05) / 0.9, min=0.0, max=1.0)
+            alt_raw = torch.clamp((alt_raw - 0.05) / 0.9, min=0.0, max=1.0)
         ref_p, alt_p, _ = _align_for_delta(
-            ref_result.pangolin_prob[ti], alt_result.pangolin_prob[ti],
-            var_offset, len(ref), len(alt))
+            ref_raw, alt_raw, var_offset, len(ref), len(alt))
         delta = (alt_p - ref_p)[lo:hi]
         score.pangolin_per_tissue[tname] = {
             "ds_gain": float(max(delta.max().item(), 0.0)),

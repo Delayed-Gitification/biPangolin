@@ -1,7 +1,7 @@
 {
-  "recommended_k": 708.1133887406321,
+  "recommended_k": 118.01889812343867,
   "analytical": {
-    "analytical_k": 708.1133887406321,
+    "analytical_k": 118.01889812343867,
     "real_distribution": {
       "p_none": 0.999717639110367,
       "p_acc": 0.00014189132318919375,
@@ -9,15 +9,15 @@
       "ratio_none_per_positive": 3540.56696878147
     },
     "training_distribution": {
-      "p_none": 0.8333333333333334,
-      "p_acc": 0.08333333333333333,
-      "p_don": 0.08333333333333333,
-      "ratio_none_per_positive": 10
+      "p_none": 0.967741935483871,
+      "p_acc": 0.016129032258064516,
+      "p_don": 0.016129032258064516,
+      "ratio_none_per_positive": 30
     },
     "per_class_multipliers": {
-      "none": 1.1996611669324404,
-      "acc": 0.001702695890270325,
-      "don": 0.0016856348093257326
+      "none": 1.033041560414046,
+      "acc": 0.008797262099730013,
+      "don": 0.008709113181516286
     }
   },
   "empirical_sweep": {
@@ -438,6 +438,6 @@
     "k_max": 2000.0,
     "n_k": 100,
     "tissue": "all_tissues",
-    "none_subsample_ratio": 10
+    "none_subsample_ratio": 30
   }
 }

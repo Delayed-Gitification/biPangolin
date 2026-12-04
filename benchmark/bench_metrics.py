@@ -156,24 +156,53 @@ def _subsample_indices(label, max_neg_ratio, seed=0):
     return keep
 
 
+def dedup_and_relabel(pos, label):
+    """Deduplicate overlapping gene-window rows to one row per unique genomic pos.
+
+    Fixes the per-gene labelling bug in existing parquets (where a neighbour
+    gene's real splice site was emitted as label=0) and drops duplicate rows
+    from overlapping gene windows. When a position has both a positive row
+    (owning gene, full +/-5kb context) and a negative row, keeps the positive
+    row and assigns max(label) across duplicates.
+    """
+    u_pos, keep_idx, inv = np.unique(pos, return_index=True, return_inverse=True)
+    pos_rows = np.flatnonzero(label != NONE_CLASS)
+    if len(pos_rows):
+        keep_idx[inv[pos_rows]] = pos_rows
+    clean_label = np.zeros(len(u_pos), dtype=np.int8)
+    np.maximum.at(clean_label, inv, label)
+    del u_pos, inv, pos_rows
+    order = np.argsort(keep_idx)
+    return keep_idx[order], clean_label[order]
+
+
 def compute_chrom_metrics(path, chrom, k_values, tissues, available_cols,
                           max_neg_ratio=None):
     """Stream-process one chrom's parquet, freeing arrays between columns."""
     rows = []
 
     t0 = time.time()
-    _log(f"  reading labels...")
+    _log(f"  reading pos + labels and deduplicating...")
+    pos_full = _read_col(path, "pos", np.int32)
     label_full = _read_col(path, "label", np.int8)
-    n_full = len(label_full)
-    keep_idx = _subsample_indices(label_full, max_neg_ratio)
-    if keep_idx is not None:
-        label = label_full[keep_idx]
-        _log(f"  subsampled negatives: kept {len(keep_idx):,} of {n_full:,} positions "
+    n_raw = len(label_full)
+    dedup_idx, label_dedup = dedup_and_relabel(pos_full, label_full)
+    del pos_full, label_full
+    gc.collect()
+    _log(f"  deduplicated {n_raw:,} -> {len(dedup_idx):,} unique positions "
+         f"(dropped {n_raw - len(dedup_idx):,} duplicate rows)")
+
+    sub_idx = _subsample_indices(label_dedup, max_neg_ratio)
+    if sub_idx is not None:
+        keep_idx = dedup_idx[sub_idx]
+        label = label_dedup[sub_idx]
+        _log(f"  subsampled negatives: kept {len(keep_idx):,} of {len(dedup_idx):,} unique positions "
              f"(max_neg_ratio={max_neg_ratio})")
-        del label_full
+        del dedup_idx, label_dedup, sub_idx
     else:
-        label = label_full
-        _log(f"  using all {n_full:,} positions")
+        keep_idx = dedup_idx
+        label = label_dedup
+        _log(f"  using all {len(label):,} unique positions")
     is_acc = (label == ACC_CLASS).astype(np.int8)
     is_don = (label == DON_CLASS).astype(np.int8)
     is_any = (label != NONE_CLASS).astype(np.int8)

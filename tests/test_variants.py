@@ -243,3 +243,38 @@ def test_score_vcf_reads_and_writes_gzip(tmp_path: Path, monkeypatch):
         text = fh.read()
     assert "##INFO=<ID=biPangolin" in text
     assert "biPangolin=C|1.000|0.000|0.000|0.000|0|0|0|0" in text
+
+
+def test_score_variant_respects_output_unscaled_values(monkeypatch):
+    from bipangolin.runner import BiPangolinResult
+    import bipangolin.runner as runner_mod
+
+    fasta = _Fasta(chr1=_Chrom("ACGTACGT"))
+    calls = []
+
+    def make_fake_scorer(unscaled: bool):
+        def _fake(runner, seq):
+            L = len(seq)
+            is_alt = len(calls) % 2 == 1
+            calls.append(seq)
+            p = torch.full((1, L), 0.05)
+            p[0, 5000] = 0.05 if is_alt else 0.95
+            return BiPangolinResult(
+                pangolin_prob=p,
+                probe_none=torch.ones(L),
+                probe_acceptor=torch.zeros(L),
+                probe_donor=torch.zeros(L),
+                tissues=("brain",),
+                metadata={"output_unscaled_values": unscaled},
+            )
+        return _fake
+
+    dummy_runner = type("R", (), {"_pair_specs": [None]})()
+
+    monkeypatch.setattr(runner_mod, "score_sequence_or_long_sequence", make_fake_scorer(False))
+    scaled = variants.score_variant(dummy_runner, fasta, "chr1", 2, "C", "G", distance=5)
+    assert scaled.pangolin_per_tissue["brain"]["ds_loss"] == pytest.approx(1.0, abs=1e-5)
+
+    monkeypatch.setattr(runner_mod, "score_sequence_or_long_sequence", make_fake_scorer(True))
+    unscaled = variants.score_variant(dummy_runner, fasta, "chr1", 2, "C", "G", distance=5)
+    assert unscaled.pangolin_per_tissue["brain"]["ds_loss"] == pytest.approx(0.9, abs=1e-5)

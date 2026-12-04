@@ -298,20 +298,58 @@ class SpearmanAccumulator:
 # Streaming
 # ---------------------------------------------------------------------------
 
-def _read_batches(files, native_cols, derived, correction_k, batch_size):
-    """Generator yielding (chrom_name, label_array, X_array) for each batch
+def _build_dedup_masks(files):
+    """Precompute per-file (keep_mask, clean_label) deduplicating by `pos`.
+
+    Prefers owning-gene rows (label != 0) at duplicate genomic positions and
+    assigns max(label) across duplicates, matching bench_metrics.py.
+    """
+    masks = {}
+    for path in files:
+        if not path.exists():
+            continue
+        t = pq.read_table(str(path), columns=["pos", "label"])
+        pos = t.column("pos").to_numpy().astype(np.int32, copy=False)
+        lab = t.column("label").to_numpy().astype(np.int8, copy=False)
+        del t
+        u_pos, keep_idx, inv = np.unique(pos, return_index=True, return_inverse=True)
+        pos_rows = np.flatnonzero(lab != NONE_CLASS)
+        if len(pos_rows):
+            keep_idx[inv[pos_rows]] = pos_rows
+        clean_lab_u = np.zeros(len(u_pos), dtype=np.int8)
+        np.maximum.at(clean_lab_u, inv, lab)
+        keep_mask = np.zeros(len(pos), dtype=bool)
+        keep_mask[keep_idx] = True
+        clean_lab_full = np.zeros(len(pos), dtype=np.int8)
+        clean_lab_full[keep_idx] = clean_lab_u
+        _log(f"  dedup {path.name}: {len(pos):,} -> {len(keep_idx):,} unique positions")
+        del pos, lab, u_pos, keep_idx, inv, pos_rows, clean_lab_u
+        gc.collect()
+        masks[path] = (keep_mask, clean_lab_full)
+    return masks
+
+
+def _read_batches(files, native_cols, derived, correction_k, batch_size, dedup_masks):
+    """Generator yielding (label_array, X_array) for each deduplicated batch
     across all files. X is (rows, n_cols) float32 in `native_cols + derived` order."""
-    needed = ["label"] + native_cols
+    needed = native_cols
     for path in files:
         if not path.exists():
             _log(f"  [skip] missing {path}")
             continue
+        keep_mask, clean_lab_full = dedup_masks[path]
         pf = pq.ParquetFile(str(path))
         n_rows = pf.metadata.num_rows
-        _log(f"    {path.name}: {n_rows:,} rows")
+        _log(f"    {path.name}: {n_rows:,} raw rows ({int(keep_mask.sum()):,} unique)")
+        offset = 0
         for batch in pf.iter_batches(batch_size=batch_size, columns=needed):
-            label = batch.column("label").to_numpy().astype(np.int8, copy=False)
-            col_dict = {c: batch.column(c).to_numpy().astype(np.float32, copy=False)
+            b_len = batch.num_rows
+            m = keep_mask[offset:offset + b_len]
+            label = clean_lab_full[offset:offset + b_len][m]
+            offset += b_len
+            if len(label) == 0:
+                continue
+            col_dict = {c: batch.column(c).to_numpy()[m].astype(np.float32, copy=False)
                         for c in native_cols}
             # In-stream Bayesian correction
             maybe_correct_probes(col_dict, correction_k)
@@ -329,10 +367,13 @@ def _read_batches(files, native_cols, derived, correction_k, batch_size):
 def run_two_passes(files, native_cols, derived, all_names, correction_k, batch_size):
     accs = {s: SpearmanAccumulator(len(all_names)) for s in SUBSETS}
 
+    _log("== pass 0: building per-chrom deduplication masks ==")
+    dedup_masks = _build_dedup_masks(files)
+
     t0 = time.time()
     _log(f"== pass 1: building histograms ==")
     n_done = 0
-    for label, X in _read_batches(files, native_cols, derived, correction_k, batch_size):
+    for label, X in _read_batches(files, native_cols, derived, correction_k, batch_size, dedup_masks):
         accs["all"].update_hist(X)
         accs["acceptors"].update_hist(X[label == ACC_CLASS])
         accs["donors"].update_hist(X[label == DON_CLASS])
@@ -348,7 +389,7 @@ def run_two_passes(files, native_cols, derived, all_names, correction_k, batch_s
     t1 = time.time()
     _log(f"== pass 2: rank-space Pearson moments ==")
     n_done = 0
-    for label, X in _read_batches(files, native_cols, derived, correction_k, batch_size):
+    for label, X in _read_batches(files, native_cols, derived, correction_k, batch_size, dedup_masks):
         accs["all"].update_pearson(X)
         accs["acceptors"].update_pearson(X[label == ACC_CLASS])
         accs["donors"].update_pearson(X[label == DON_CLASS])

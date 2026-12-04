@@ -205,12 +205,14 @@ def sweep_k(probs: np.ndarray, labels: np.ndarray,
 
 
 def compute_analytical_k(labels: np.ndarray,
-                         none_subsample_ratio: int = 10) -> dict:
+                         none_subsample_ratio: int = 30) -> dict:
     """Compute k from class frequencies via Bayes' theorem.
 
-    Training distribution: 10 none per positive (none_subsample_ratio=10),
-    with positives split equally between acceptor and donor. So:
-        P_train(none) = 10/12, P_train(acc) = P_train(don) = 1/12.
+    Training distribution: `none_subsample_ratio` none per positive
+    (acceptors + donors combined, e.g. 30:1 in train_probes.py), with
+    positives split equally between acceptor and donor. So:
+        P_train(none) = R / (R + 1),
+        P_train(acc) = P_train(don) = 0.5 / (R + 1).
 
     Real distribution: estimated from `labels` (unsubsampled).
 
@@ -235,11 +237,11 @@ def compute_analytical_k(labels: np.ndarray,
     p_real_acc = n_acc / n_total
     p_real_don = n_don / n_total
 
-    # Training prior: 10:1 none:positive, positives split between acc and don
-    n_pos_train = 2  # acc + don
-    p_train_none = none_subsample_ratio / (none_subsample_ratio + n_pos_train)
-    p_train_acc  = 1 / (none_subsample_ratio + n_pos_train)
-    p_train_don  = 1 / (none_subsample_ratio + n_pos_train)
+    # Training prior: `none_subsample_ratio` nones per positive (acc + don
+    # combined), with positives split equally between acceptor and donor.
+    p_train_none = none_subsample_ratio / (none_subsample_ratio + 1.0)
+    p_train_acc  = 0.5 / (none_subsample_ratio + 1.0)
+    p_train_don  = 0.5 / (none_subsample_ratio + 1.0)
 
     # Per-class multipliers under Bayes
     mult_none = p_real_none / p_train_none
@@ -292,8 +294,8 @@ def main():
                         help="P(donor)+P(acceptor) threshold for F1 (default 0.1, "
                              "matching SpliceAI-style confidence level)")
     parser.add_argument("--seed", default=42)
-    parser.add_argument("--none_subsample_ratio", type=int, default=10,
-                        help="None:positive ratio used during training (default 10)")
+    parser.add_argument("--none_subsample_ratio", type=int, default=30,
+                        help="None:positive ratio used during training (default 30)")
     args = parser.parse_args()
 
     sys.path.insert(0, str(Path(__file__).parent))

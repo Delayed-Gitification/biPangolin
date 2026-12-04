@@ -102,6 +102,24 @@ def test_write_routed_bedgraph_outputs_expected_files(tmp_path: Path):
     assert len((tmp_path / "pred.probe.donor.bg").read_text().splitlines()) == 3
 
 
+def test_routed_summary_uses_psi_for_psi_only_even_with_unscaled_fill():
+    res = _result()
+    res.metadata["psi_only"] = True
+    prob = torch.full((2, 1, 3), 0.05)
+    psi = torch.tensor(
+        [
+            [[0.9, 0.0, 0.7]],
+            [[0.0, 0.8, 0.7]],
+        ]
+    )
+
+    acc, don, metric = cli._routed_summary_track(res, prob, psi)
+
+    assert metric == "PSI"
+    assert torch.equal(acc, torch.tensor([0.9, 0.0, 0.7]))
+    assert torch.equal(don, torch.tensor([0.0, 0.8, 0.7]))
+
+
 def test_score_seq_rejects_psi_and_psi_only_together():
     with pytest.raises(SystemExit, match="--psi and --psi-only"):
         cli._run_scoring(SimpleNamespace(psi=True, psi_only=True))
